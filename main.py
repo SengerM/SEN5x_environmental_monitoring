@@ -6,30 +6,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from queue import Queue
 import threading
 from datetime import datetime
+from pathlib import Path
 
 logger = getLogger(__file__)
-
-class LockedDict(dict):
-	# A dictionary that can be locked allowing acces only to one thread at a time.
-	#
-	# Example
-	# -------
-	# ```
-	# locked_dict = LockedDict(foo='a',bar='b')
-	# with locked_dict:
-	# 	# Here you can be sure that no one else is reading-from/writing-to `locked_dict`.
-	#	locked_dict['foo'] = 'bar'
-	# ```
-
-	def __init__(self, *args, **kwargs):
-		super().__init__(self, *args, **kwargs)
-		self._lock = threading.Lock()
-
-	def __enter__(self):
-		return self._lock
-
-	def __exit__(self, exception_type, exception_value, traceback):
-		pass
 
 class AllInOneSensor:
 	def __init__(self):
@@ -66,14 +45,12 @@ class AllInOneSensor:
 		logger.info('Stop measurement')
 
 class WebServerHandler(BaseHTTPRequestHandler):
-	most_recent_measured_data_buffer = None
-
 	def do_GET(self):
 		if self.path == '/data':
-			with self.most_recent_measured_data_buffer:
-				data_to_send = str(self.most_recent_measured_data_buffer['when'])
-				data_to_send += '\n\n'
-				for key,val in self.most_recent_measured_data_buffer['measured_data'].items():
+			data = self.measured_data_queue.get(block=True)
+			data_to_send = str(data['when'])
+			data_to_send += '\n\n'
+			for key,val in data['measured_data'].items():
 					data_to_send += f'{key}: {val}\n'
 			self.send_response(200)
 			self.send_header('Content-type', 'text/plain')
@@ -99,49 +76,81 @@ class WebServerHandler(BaseHTTPRequestHandler):
 						document.getElementById('filedata').textContent = text;
 					}
 					updateData();
-					setInterval(updateData, 1000);
+					setInterval(updateData, 100);
 				</script>
 			</body>
 			</html>
 			""")
 
 class Meter:
-	def __init__(self, sampling_period:float=1):
+	def __init__(self, sampling_period:float, measured_data_queue:Queue):
 		self._sampling_period = sampling_period
 		self._sensor = AllInOneSensor()
-		self.last_measured_data_buffer = LockedDict(
-			when = {},
-			measured_data = {},
-		)
+		self._measured_data_queue = measured_data_queue
 
 	def measure_continuously(self):
-		# Measure continuously until the `self.stop_measuring` method is called, presumably from another thread. The measured data will be placed in `self.last_measured_data_buffer`.
+		# Measure continuously until the `self.stop_measuring` method is called, presumably from another thread. The measured data will be placed in `self._measured_data_queue`.
 		self._run = True
 		with self._sensor:
 			while self._run:
-				with self.last_measured_data_buffer:
-					self.last_measured_data_buffer['measured_data'] = self._sensor.measure()
-					self.last_measured_data_buffer['when'] = datetime.now()
+				self._measured_data_queue.put(
+					dict(
+						measured_data = self._sensor.measure(),
+						when = datetime.now(),
+					),
+					block = False,
+				)
 				sleep(self._sampling_period)
 
 	def stop_measuring(self):
 		self._run = False
 
+class DataManager:
+	def __init__(self, meter_data_queue:Queue, web_server_live_data_queue:Queue, path_to_csv_file:Path, csv_dump_period_seconds:float):
+		self._meter_data_queue = meter_data_queue
+		self._web_server_live_data_queue = web_server_live_data_queue
+		self._path_to_csv_file = path_to_csv_file
+
+	def manage(self):
+		self._is_running = True
+		while self._is_running:
+			data = self._meter_data_queue.get(block=True) # Wait until there is data.
+			self._web_server_live_data_queue.put(data, block=False)
+
+	def stop_managing(self):
+		self._is_running = False
+
 def main():
-	meter = Meter(sampling_period=1)
+	measured_data_queue = Queue(maxsize=1)
+	web_server_live_measured_data_queue = Queue(maxsize=1)
+
+	meter = Meter(sampling_period=.5, measured_data_queue=measured_data_queue)
 
 	def run_server():
 		server_address = ('', 8080)
-		WebServerHandler.most_recent_measured_data_buffer = meter.last_measured_data_buffer
+		WebServerHandler.measured_data_queue = web_server_live_measured_data_queue
 		httpd = HTTPServer(server_address, WebServerHandler)
 		httpd.serve_forever()
 
+	data_manager = DataManager(
+		meter_data_queue = measured_data_queue,
+		web_server_live_data_queue = web_server_live_measured_data_queue,
+		path_to_csv_file = Path(__file__).parent/'ambient_data.csv',
+		csv_dump_period_seconds = 10,
+	)
+
 	try:
-		measurement_thread = threading.Thread(target=meter.measure_continuously)
-		measurement_thread.start()
+		threads = [
+			threading.Thread(target=meter.measure_continuously),
+			threading.Thread(target=data_manager.manage),
+		]
+		for thread in threads:
+			thread.start()
 		run_server()
 	finally:
 		meter.stop_measuring()
+		data_manager.stop_managing()
+		is_running = False
 
 if __name__ == '__main__':
 	from logging import basicConfig, INFO
