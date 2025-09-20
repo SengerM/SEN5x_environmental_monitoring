@@ -55,7 +55,7 @@ class WebServerHandler(BaseHTTPRequestHandler):
 			for key,val in data['measured_data'].items():
 					data_to_send += f'{variables_html_labels[key]}: {val}<br>'
 			self.send_response(200)
-			# ~ self.send_header('Content-type', 'text/plain')
+			self.send_header('Content-type', 'text/plain')
 			self.end_headers()
 			self.wfile.write(data_to_send.encode())
 		else:
@@ -104,7 +104,7 @@ class Meter:
 						block = False,
 					)
 				except Full:
-					continue
+					pass
 				sleep(self._sampling_period)
 
 	def stop_measuring(self):
@@ -128,8 +128,9 @@ class DataManager:
 			try:
 				self._web_server_live_data_queue.put(data, block=False)
 			except Full:
-				continue
+				pass
 			if time() - self._last_time_data_was_saved_to_CSV_file > self._csv_dump_period_seconds:
+				logger.info('Saving data to CSV file...')
 				if not self._path_to_csv_file.is_file():
 					with open(self._path_to_csv_file, 'w') as ofile:
 						print('when,' + ','.join(self._CSV_DATA_COLUMS), file=ofile)
@@ -166,15 +167,26 @@ def main():
 		csv_dump_period_seconds = 60,
 	)
 
+	def measure_thread():
+		logger.info('Measure thread starting')
+		meter.measure_continuously()
+		logger.info('Measure thread finished')
+
+	def data_manager_thread():
+		logger.info('Data manager thread starting')
+		data_manager.manage()
+		logger.info('Data manager thread finished')
+
 	try:
 		threads = [
-			threading.Thread(target=meter.measure_continuously),
-			threading.Thread(target=data_manager.manage),
+			threading.Thread(target=measure_thread),
+			threading.Thread(target=data_manager_thread),
 		]
 		for thread in threads:
 			thread.start()
 		run_server()
 	finally:
+		logger.info('Stopping...')
 		meter.stop_measuring()
 		data_manager.stop_managing()
 		is_running = False
