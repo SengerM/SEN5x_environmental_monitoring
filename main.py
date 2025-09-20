@@ -3,10 +3,11 @@ from sensirion_i2c_driver import I2cConnection, LinuxI2cTransceiver
 from sensirion_i2c_sen5x import Sen5xI2cDevice
 from logging import getLogger
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from queue import Queue
+from queue import Queue, Full
 import threading
 from datetime import datetime
 from pathlib import Path
+from socket import gethostname
 
 logger = getLogger(__file__)
 
@@ -93,13 +94,16 @@ class Meter:
 		self._run = True
 		with self._sensor:
 			while self._run:
-				self._measured_data_queue.put(
-					dict(
-						measured_data = self._sensor.measure(),
-						when = datetime.now(),
-					),
-					block = False,
-				)
+				try:
+					self._measured_data_queue.put(
+						dict(
+							measured_data = self._sensor.measure(),
+							when = datetime.now(),
+						),
+						block = False,
+					)
+				except Full:
+					continue
 				sleep(self._sampling_period)
 
 	def stop_measuring(self):
@@ -119,7 +123,10 @@ class DataManager:
 		self._last_time_data_was_saved_to_CSV_file = time() - 9999
 		while self._is_running:
 			data = self._meter_data_queue.get(block=True) # Wait until there is data.
-			self._web_server_live_data_queue.put(data, block=False)
+			try:
+				self._web_server_live_data_queue.put(data, block=False)
+			except Full:
+				continue
 			if time() - self._last_time_data_was_saved_to_CSV_file > self._csv_dump_period_seconds:
 				if not self._path_to_csv_file.is_file():
 					with open(self._path_to_csv_file, 'w') as ofile:
