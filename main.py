@@ -41,6 +41,47 @@ class AllInOneSensor:
 	def __exit__(self, exception_type, exception_value, traceback):
 		self.stop_measurement()
 
+class WebServerHandler(BaseHTTPRequestHandler):
+	most_recent_measured_data_buffer = None
+	data_lock = None
+
+	def do_GET(self):
+		if self.path == '/data':
+			with self.data_lock:
+				data_to_send = str(self.most_recent_measured_data_buffer['when'])
+				data_to_send += '\n\n'
+				for key,val in self.most_recent_measured_data_buffer['measured_data'].items():
+					data_to_send += f'{key}: {val}\n'
+			self.send_response(200)
+			self.send_header('Content-type', 'text/plain')
+			self.end_headers()
+			self.wfile.write(data_to_send.encode())
+		else:
+			self.send_response(200)
+			self.send_header('Content-type', 'text/html')
+			self.end_headers()
+			self.wfile.write(b"""
+			<!DOCTYPE html>
+			<html>
+			<head>
+				<title>Air quality sensor</title>
+			</head>
+			<body>
+				<h1>Air quality sensor</h1>
+				<pre id="filedata"></pre>
+				<script>
+					async function updateData() {
+						const response = await fetch('/data');
+						const text = await response.text();
+						document.getElementById('filedata').textContent = text;
+					}
+					updateData();
+					setInterval(updateData, 1000);
+				</script>
+			</body>
+			</html>
+			""")
+
 def main():
 
 	shared_data = dict(
@@ -60,48 +101,12 @@ def main():
 					shared_data['when'] = datetime.now()
 				sleep(1)
 
-	class MyHandler(BaseHTTPRequestHandler):
-		def do_GET(self):
-			if self.path == '/data':
-				with data_lock:
-					data_to_send = str(shared_data['when'])
-					data_to_send += '\n\n'
-					for key,val in shared_data['measured_data'].items():
-						data_to_send += f'{key}: {val}\n'
-				self.send_response(200)
-				self.send_header('Content-type', 'text/plain')
-				self.end_headers()
-				self.wfile.write(data_to_send.encode())
-			else:
-				self.send_response(200)
-				self.send_header('Content-type', 'text/html')
-				self.end_headers()
-				self.wfile.write(b"""
-				<!DOCTYPE html>
-				<html>
-				<head>
-					<title>Air quality sensor</title>
-				</head>
-				<body>
-					<h1>Air quality sensor</h1>
-					<pre id="filedata"></pre>
-					<script>
-						async function updateData() {
-							const response = await fetch('/data');
-							const text = await response.text();
-							document.getElementById('filedata').textContent = text;
-						}
-						updateData();
-						setInterval(updateData, 1000);
-					</script>
-				</body>
-				</html>
-				""")
 
 	def run_server():
 		server_address = ('', 8080)
-		httpd = HTTPServer(server_address, MyHandler)
-		print("Serving at port 8080")
+		WebServerHandler.most_recent_measured_data_buffer = shared_data
+		WebServerHandler.data_lock = data_lock
+		httpd = HTTPServer(server_address, WebServerHandler)
 		httpd.serve_forever()
 
 	try:
