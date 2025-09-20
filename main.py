@@ -58,10 +58,12 @@ class AllInOneSensor:
 
 	def __enter__(self):
 		self.start_measurement()
+		logger.info('Start measurement')
 		return self
 
 	def __exit__(self, exception_type, exception_value, traceback):
 		self.stop_measurement()
+		logger.info('Stop measurement')
 
 class WebServerHandler(BaseHTTPRequestHandler):
 	most_recent_measured_data_buffer = None
@@ -103,37 +105,50 @@ class WebServerHandler(BaseHTTPRequestHandler):
 			</html>
 			""")
 
+class Meter:
+	def __init__(self, sampling_period:float=1):
+		self._sampling_period = sampling_period
+		self._sensor = AllInOneSensor()
+		self.last_measured_data_buffer = LockedDict(
+			when = {},
+			measured_data = {},
+		)
+
+	def measure_continuously(self):
+		# Measure continuously until the `self.stop_measuring` method is called, presumably from another thread. The measured data will be placed in `self.last_measured_data_buffer`.
+		self._run = True
+		with self._sensor:
+			while self._run:
+				with self.last_measured_data_buffer:
+					self.last_measured_data_buffer['measured_data'] = self._sensor.measure()
+					self.last_measured_data_buffer['when'] = datetime.now()
+				sleep(self._sampling_period)
+
+	def stop_measuring(self):
+		self._run = False
+
 def main():
-
-	shared_data = LockedDict(
-		when = {},
-		measured_data = {},
-	)
-
-	stop_running = False
-
-	def measurement_thread_function():
-		sensor = AllInOneSensor()
-		with sensor:
-			while not stop_running:
-				with shared_data:
-					shared_data['measured_data'] = sensor.measure()
-					shared_data['when'] = datetime.now()
-				sleep(1)
-
+	meter = Meter(sampling_period=1)
 
 	def run_server():
 		server_address = ('', 8080)
-		WebServerHandler.most_recent_measured_data_buffer = shared_data
+		WebServerHandler.most_recent_measured_data_buffer = meter.last_measured_data_buffer
 		httpd = HTTPServer(server_address, WebServerHandler)
 		httpd.serve_forever()
 
 	try:
-		measurement_thread = threading.Thread(target=measurement_thread_function)
+		measurement_thread = threading.Thread(target=meter.measure_continuously)
 		measurement_thread.start()
 		run_server()
 	finally:
-		stop_running = True
+		meter.stop_measuring()
 
 if __name__ == '__main__':
+	from logging import basicConfig, INFO
+
+	basicConfig(
+		level = INFO,
+		format = '%(asctime)s %(levelname)s - %(message)s',
+		datefmt = '%b-%d %H:%M:%S',
+	)
 	main()
