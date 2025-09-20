@@ -1,4 +1,4 @@
-from time import sleep
+from time import sleep, time
 from sensirion_i2c_driver import I2cConnection, LinuxI2cTransceiver
 from sensirion_i2c_sen5x import Sen5xI2cDevice
 from logging import getLogger
@@ -110,12 +110,24 @@ class DataManager:
 		self._meter_data_queue = meter_data_queue
 		self._web_server_live_data_queue = web_server_live_data_queue
 		self._path_to_csv_file = path_to_csv_file
+		self._csv_dump_period_seconds = csv_dump_period_seconds
+
+		self._CSV_DATA_COLUMS = ('mc_1p0','mc_2p5','mc_4p0','mc_10p0','ambient_rh','ambient_t','voc_index','nox_index')
 
 	def manage(self):
 		self._is_running = True
+		self._last_time_data_was_saved_to_CSV_file = time() - 9999
 		while self._is_running:
 			data = self._meter_data_queue.get(block=True) # Wait until there is data.
 			self._web_server_live_data_queue.put(data, block=False)
+			if time() - self._last_time_data_was_saved_to_CSV_file > self._csv_dump_period_seconds:
+				if not self._path_to_csv_file.is_file():
+					with open(self._path_to_csv_file, 'w') as ofile:
+						print('when,' + ','.join(self._CSV_DATA_COLUMS), file=ofile)
+				with open(self._path_to_csv_file, 'a') as ofile:
+					print(data['when'], end=',', file=ofile)
+					print(','.join([f"{data['measured_data'][_]:.2e}" for _ in self._CSV_DATA_COLUMS]), file=ofile)
+				self._last_time_data_was_saved_to_CSV_file = time()
 
 	def stop_managing(self):
 		self._is_running = False
@@ -136,7 +148,7 @@ def main():
 		meter_data_queue = measured_data_queue,
 		web_server_live_data_queue = web_server_live_measured_data_queue,
 		path_to_csv_file = Path(__file__).parent/'ambient_data.csv',
-		csv_dump_period_seconds = 10,
+		csv_dump_period_seconds = 60,
 	)
 
 	try:
