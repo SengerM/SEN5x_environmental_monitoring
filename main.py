@@ -9,6 +9,28 @@ from datetime import datetime
 
 logger = getLogger(__file__)
 
+class LockedDict(dict):
+	# A dictionary that can be locked allowing acces only to one thread at a time.
+	#
+	# Example
+	# -------
+	# ```
+	# locked_dict = LockedDict(foo='a',bar='b')
+	# with locked_dict:
+	# 	# Here you can be sure that no one else is reading-from/writing-to `locked_dict`.
+	#	locked_dict['foo'] = 'bar'
+	# ```
+
+	def __init__(self, *args, **kwargs):
+		super().__init__(self, *args, **kwargs)
+		self._lock = threading.Lock()
+
+	def __enter__(self):
+		return self._lock
+
+	def __exit__(self, exception_type, exception_value, traceback):
+		pass
+
 class AllInOneSensor:
 	def __init__(self):
 		with LinuxI2cTransceiver('/dev/i2c-1') as i2c_transceiver:
@@ -43,11 +65,10 @@ class AllInOneSensor:
 
 class WebServerHandler(BaseHTTPRequestHandler):
 	most_recent_measured_data_buffer = None
-	data_lock = None
 
 	def do_GET(self):
 		if self.path == '/data':
-			with self.data_lock:
+			with self.most_recent_measured_data_buffer:
 				data_to_send = str(self.most_recent_measured_data_buffer['when'])
 				data_to_send += '\n\n'
 				for key,val in self.most_recent_measured_data_buffer['measured_data'].items():
@@ -84,11 +105,10 @@ class WebServerHandler(BaseHTTPRequestHandler):
 
 def main():
 
-	shared_data = dict(
+	shared_data = LockedDict(
 		when = {},
 		measured_data = {},
 	)
-	data_lock = threading.Lock()
 
 	stop_running = False
 
@@ -96,7 +116,7 @@ def main():
 		sensor = AllInOneSensor()
 		with sensor:
 			while not stop_running:
-				with data_lock:
+				with shared_data:
 					shared_data['measured_data'] = sensor.measure()
 					shared_data['when'] = datetime.now()
 				sleep(1)
@@ -105,7 +125,6 @@ def main():
 	def run_server():
 		server_address = ('', 8080)
 		WebServerHandler.most_recent_measured_data_buffer = shared_data
-		WebServerHandler.data_lock = data_lock
 		httpd = HTTPServer(server_address, WebServerHandler)
 		httpd.serve_forever()
 
