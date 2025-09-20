@@ -122,6 +122,7 @@ class DataManager:
 	def manage(self):
 		self._is_running = True
 		self._last_time_data_was_saved_to_CSV_file = time() - 9999
+		self._just_starting = True
 		while self._is_running:
 			data = self._meter_data_queue.get(block=True) # Wait until there is data.
 			try:
@@ -133,6 +134,12 @@ class DataManager:
 					with open(self._path_to_csv_file, 'w') as ofile:
 						print('when,' + ','.join(self._CSV_DATA_COLUMS), file=ofile)
 				with open(self._path_to_csv_file, 'a') as ofile:
+					# First print `NaN` values when we just start:
+					if self._just_starting:
+						print(datetime.now(), end=',', file=ofile)
+						print(','.join([f"{float('NaN'):.2e}" for _ in self._CSV_DATA_COLUMS]), file=ofile)
+						self._just_starting = False
+					# Now print the real data:
 					print(data['when'], end=',', file=ofile)
 					print(','.join([f"{data['measured_data'][_]:.2e}" for _ in self._CSV_DATA_COLUMS]), file=ofile)
 				self._last_time_data_was_saved_to_CSV_file = time()
