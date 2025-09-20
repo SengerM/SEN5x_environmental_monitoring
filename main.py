@@ -8,6 +8,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 from socket import gethostname
+from utils import variables_html_labels
 
 logger = getLogger(__file__)
 
@@ -50,11 +51,11 @@ class WebServerHandler(BaseHTTPRequestHandler):
 		if self.path == '/data':
 			data = self.measured_data_queue.get(block=True)
 			data_to_send = str(data['when'])
-			data_to_send += '\n\n'
+			data_to_send += '<br>'*2
 			for key,val in data['measured_data'].items():
-					data_to_send += f'{key}: {val}\n'
+					data_to_send += f'{variables_html_labels[key]}: {val}<br>'
 			self.send_response(200)
-			self.send_header('Content-type', 'text/plain')
+			# ~ self.send_header('Content-type', 'text/plain')
 			self.end_headers()
 			self.wfile.write(data_to_send.encode())
 		else:
@@ -69,12 +70,12 @@ class WebServerHandler(BaseHTTPRequestHandler):
 			</head>
 			<body>
 				<h1>Air quality sensor</h1>
-				<pre id="filedata"></pre>
+				<p id="filedata"></p>
 				<script>
 					async function updateData() {
 						const response = await fetch('/data');
 						const text = await response.text();
-						document.getElementById('filedata').textContent = text;
+						document.getElementById('filedata').innerHTML = text;
 					}
 					updateData();
 					setInterval(updateData, 100);
@@ -154,7 +155,7 @@ def main():
 	data_manager = DataManager(
 		meter_data_queue = measured_data_queue,
 		web_server_live_data_queue = web_server_live_measured_data_queue,
-		path_to_csv_file = Path(__file__).parent/'ambient_data.csv',
+		path_to_csv_file = Path(__file__).parent.parent/'data/data.csv',
 		csv_dump_period_seconds = 60,
 	)
 
