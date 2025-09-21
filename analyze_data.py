@@ -1,7 +1,7 @@
 from pathlib import Path
 import pandas
 import plotly.express as px
-from utils import variables_html_labels
+from utils import variables_html_labels, path_to_data_directory
 
 def read_data(path:Path):
 	data = pandas.read_csv(path)
@@ -39,7 +39,6 @@ def plot_particulate_data(data:pandas.DataFrame, where:Path):
 	save_plot(fig, where)
 
 def main():
-	path_to_data_directory = Path(__file__).parent.parent/'data'
 	data = read_data(path_to_data_directory/'data.csv')
 
 	particulate_matter_data = data[['mc_1p0','mc_2p5','mc_4p0','mc_10p0']]
