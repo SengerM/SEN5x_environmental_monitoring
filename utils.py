@@ -13,3 +13,6 @@ variables_html_labels = {
 }
 
 path_to_data_directory = Path(__file__).parent.parent/'data'
+path_to_new_data_file = path_to_data_directory/'data.csv' # Here is where the new data is stored every minute or so.
+path_to_summarized_archival_data = path_to_data_directory/'summary.h5' # The data from `path_to_new_data_file` is regularly summarized and stored here, to reduce the data volume and keep only important information.
+path_to_plots_directory = path_to_data_directory/'plots'

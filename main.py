@@ -8,7 +8,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 from socket import gethostname
-from utils import variables_html_labels
+from utils import variables_html_labels, path_to_new_data_file
 
 logger = getLogger(__file__)
 
@@ -163,7 +163,7 @@ def main():
 	data_manager = DataManager(
 		meter_data_queue = measured_data_queue,
 		web_server_live_data_queue = web_server_live_measured_data_queue,
-		path_to_csv_file = Path(__file__).parent.parent/'data/data.csv',
+		path_to_csv_file = path_to_new_data_file,
 		csv_dump_period_seconds = 60,
 	)
 
